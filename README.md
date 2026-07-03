@@ -1,4 +1,4 @@
-# Grace & Mercy Lutheran Ministries — AI Estate Sizing (Project 4, Normal Tier)
+# Grace & Mercy Lutheran Ministries — AI Estate Sizing 
 
 This repository contains the Normal-tier deliverables for Project 4: sizing
 the storage and VRAM footprint of Grace & Mercy Lutheran Ministries' planned
@@ -30,10 +30,4 @@ noted inline as `[checked: ...]`. The tiering table's real-evidence
 requirement is satisfied by an actual run of `code/storage_audit.sh` in the
 administrator's working environment (output in `evidence/storage_audit_output.txt`).
 
-## Scope
 
-This submission covers the **Normal tier** (100 pts) only: model weight
-sizing, vector DB sizing, dataset estimates, total estate size, tiering
-table, and `data_classification.yaml`. Medium-tier (KV-cache trade study,
-live pgvector proof, Matryoshka analysis) and Hard-tier (steward's policy
-memo) content is out of scope for this submission.
