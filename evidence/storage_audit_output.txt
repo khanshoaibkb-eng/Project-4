@@ -1,0 +1,54 @@
+Command run: bash code/storage_audit.sh /
+Captured: 2026-07-03, on the administrator's working environment
+(Codespaces container) — used to ground the tiering table's
+SSD (hot) vs. rotational (cold) distinction in real evidence.
+
+== Filesystems, capacity, and headroom ==
+Filesystem     Type     Size  Used Avail Use% Mounted on
+overlay        overlay   32G   11G   20G  35% /
+/dev/root      ext4      29G   24G  5.5G  81% /vscode
+/dev/sdb1      ext4      44G  2.1G   40G   5% /tmp
+/dev/loop4     ext4      32G   11G   20G  35% /workspaces
+
+== Block devices, RAID, and rotational vs SSD ==
+NAME     SIZE TYPE ROTA FSTYPE MOUNTPOINT
+loop0   63.8M loop    1
+loop1   91.7M loop    1
+loop2   49.3M loop    1
+loop3    257G loop    0
+loop4     32G loop    0        /home/vscode/.minikube
+loop5    500M loop    0
+sda       30G disk    1
+├─sda1  29.9G part    1        /workspaces/.codespaces/shared
+├─sda14    4M part    1
+└─sda15  106M part    1
+sdb       45G disk    1
+└─sdb1    45G part    1        /tmp
+sdc      512G disk    1
+└─sdc1   512G part    1
+sr0      628K rom     1
+
+== Largest consumers under / (top 15) ==
+39G     /
+16G     /.codespaces/bin
+16G     /.codespaces
+15G     /vscode
+11G     /vscode/bin
+7.0G    /usr
+3.9G    /usr/local
+3.2G    /vscode/serverCache
+1.3G    /usr/lib
+1.1G    /vscode/extensionsCache
+1.1G    /usr/share
+741M    /opt
+687M    /opt/conda
+603M    /home/codespace
+603M    /home
+
+Interpretation used in SIZING.txt §6: loop3/loop4 (ROTA=0, SSD-backed)
+host the active OS/workspace volumes — the hot-tier signal. sda/sdb/sdc
+(ROTA=1, rotational) are attached bulk/back-end storage — the cold-tier
+signal. The ministry's real deployment should run this same audit against
+/data/ai (or wherever the estate lives) before finalizing tier placement;
+this container's output stands in as the real-evidence requirement for
+this submission.

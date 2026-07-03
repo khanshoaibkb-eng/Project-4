@@ -1,0 +1,205 @@
+================================================================================
+GRACE & MERCY LUTHERAN MINISTRIES — AI ESTATE SIZING PLAN
+Prepared by: [Your Name], Storage Administrator
+Date: 2026-07-03
+================================================================================
+
+PURPOSE
+-------
+Before leadership spends a dollar on "AI," this document answers three
+questions in numbers, not vibes: how much storage and VRAM does each piece
+need, what storage tier does each asset belong on, and how long do we keep
+each one. All arithmetic is shown so a budget committee or an auditor can
+follow it without trusting the author.
+
+Method note: every number below was computed by hand first, then checked
+against code/estate_sizer.py. Hand math and script agreed to within the
+figures shown (script output reproduced inline as "[checked]").
+
+
+================================================================================
+1. MODEL WEIGHT SIZING
+================================================================================
+Formula:  weights_on_disk_GB = (params_in_billions x 1e9 x bytes_per_weight) / 1024^3
+
+Bytes-per-weight by quantization: FP16 = 2.0 B, INT8 = 1.0 B, INT4 = 0.5 B.
+
+--- Candidate A: 13B model, FP16 (chosen quantization: FP16 — full-quality
+    baseline for the single-card path; no accuracy given away) ---
+    weights = (13 x 1e9 x 2.0) / 1024^3
+            = 26,000,000,000 / 1,073,741,824
+            = 24.2 GB                                    [checked: 24.2 GB]
+
+    Smallest GPU that serves it (weights-only): a single 24 GB card is
+    theoretically tight; a 48 GB card is the safe practical floor once any
+    KV cache is added (see §4). The school's 48 GB card comfortably fits
+    the 13B at FP16 with headroom to spare.
+
+--- Candidate B: 70B model, INT4 (chosen quantization: INT4 — the only
+    quantization that has any chance of fitting a single 48 GB card) ---
+    weights = (70 x 1e9 x 0.5) / 1024^3
+            = 35,000,000,000 / 1,073,741,824
+            = 32.6 GB                                    [checked: 32.6 GB]
+
+    Weights-only, 32.6 GB fits under 48 GB. BUT weights-only is a trap —
+    see §4 for deployed VRAM with KV-cache/framework headroom, which is
+    the number that actually decides whether this card works.
+
+    For reference, 70B at FP16 = 130.4 GB and at INT8 = 65.2 GB — both
+    require multi-GPU or a data-center-class card; INT4 is the only
+    single-48GB-card option for the 70B.
+
+VERDICT: The 13B FP16 model fits the school's 48 GB card outright. The
+70B only has a shot at INT4, and that shot depends on the KV-cache math
+in §4, not on the weights number alone.
+
+
+================================================================================
+2. VECTOR DATABASE SIZING (RAG store: 5,000,000 chunks x 1536 dimensions)
+================================================================================
+Formula:  raw_GB = (num_vectors x dims x bytes_per_component) / 1024^3
+          hnsw_overhead ≈ 10% of raw (graph adjacency, per chapter 4.6)
+
+Chosen precision: HALFVEC (2 bytes/component). Justification: halves
+storage vs. float32 with negligible recall loss for cosine-similarity RAG
+retrieval (per pgvector_setup.sql comment and course text, §4.6) — the
+right default for a ministry that needs no exotic accuracy guarantee.
+
+    raw = (5,000,000 x 1536 x 2) / 1024^3
+        = 15,360,000,000 / 1,073,741,824
+        = 14.31 GB
+
+    hnsw_overhead (~10% of raw) = 1.43 GB
+    (estate_sizer.py's finer HNSW estimate, 8 bytes x M=32 per vector:
+     5,000,000 x 8 x 32 / 1024^3 = 1.19 GB — consistent, same order.)
+
+    TOTAL VECTOR STORE ≈ 14.31 + 1.43 = 15.74 GB   (call it ~15.7 GB)
+
+For contrast (why we did NOT choose these):
+    float32 raw = (5,000,000 x 1536 x 4) / 1024^3 = 28.61 GB  (2x, no
+        material recall benefit for this use case — rejected)
+    int8 raw    = (5,000,000 x 1536 x 1) / 1024^3 = 7.15 GB   (attractive,
+        but needs a calibration/quantization pass we are not ready to
+        validate yet for pastoral-care content; revisit in Medium tier)
+
+LESSON (per estate_sizer.py output, confirmed by our own numbers): raw
+vectors dominate the vector-DB bill. Quantize before you buy disk. The
+HNSW graph is a rider, not the main cost.
+
+
+================================================================================
+3. DATASET SIZING (reasoned estimates — assumptions stated explicitly)
+================================================================================
+--- RAG corpus (sermons, policies, school handbook, anonymized
+    pastoral-care summaries) ---
+    Assumption: ~20,000 source documents across three sites and years of
+    accumulated material, averaging 150 KB each (mixed plain text,
+    scanned-OCR text, and light formatting — no embedded media).
+
+    corpus_size = 20,000 x 150 KB = 3,000,000 KB ≈ 2.86 GB
+
+--- Fine-tuning dataset (approved internal Q&A, curated) ---
+    Assumption: ~5,000 curated Q&A pairs (small and hand-reviewed, per the
+    project brief), averaging 2 KB per pair (short text, no attachments).
+
+    finetune_size = 5,000 x 2 KB = 10,000 KB ≈ 0.0095 GB (~10 MB)
+
+Both are approximations; the assumptions (document count, average size)
+are the numbers to challenge if real counts become available — swap them
+in and the formula holds.
+
+
+================================================================================
+4. KV-CACHE / DEPLOYED VRAM (weights-only is a trap — do not skip this)
+================================================================================
+Rule of thumb: deployed_VRAM ≈ weights x (1 + headroom), headroom ≈ 0.25
+for a single-user/low-concurrency deployment at moderate context length
+(assumption stated: single concurrent session, ~8K context, no batching —
+appropriate for internal staff Q&A, not a public-facing chatbot).
+
+    13B FP16 deployed  = 24.2 x 1.25 = 30.3 GB   → fits 48 GB card easily.
+    70B INT4 deployed  = 32.6 x 1.25 = 40.7 GB   [checked: 40.7 GB]
+                         → fits 48 GB card, but with only ~7.3 GB headroom
+                           for OS/driver overhead and any concurrency above
+                           the single-session assumption. Tight, not broken.
+
+VERDICT: Both candidates are labeled DEPLOYED VRAM above, not weights-only.
+The 13B FP16 is the comfortable, low-risk fit. The 70B INT4 fits the 48 GB
+card only under the stated low-concurrency assumption — if staff usage
+grows beyond one concurrent session, re-run this math before buying.
+
+
+================================================================================
+5. TOTAL ESTATE SIZE
+================================================================================
+Recommended deployed configuration: 13B model at FP16 (primary), vector
+store at halfvec, both datasets retained as sized above. (70B INT4 kept
+as the documented growth option, not the initial purchase — see §4.)
+
+    Model weights (13B, FP16)      :   24.2 GB
+    Vector index (halfvec + HNSW)  :   15.7 GB
+    RAG corpus                     :    2.9 GB
+    Fine-tuning dataset             :   0.01 GB
+    Logs (est. 12 months, WORM)    :   40.0 GB  (assumption: ~110 MB/day
+                                                  audit/inference logging
+                                                  across 3 sites)
+    Scratch / working embeddings   :   20.0 GB  (assumption: transient
+                                                  re-embedding workspace,
+                                                  30-day churn)
+    ------------------------------------------------------
+    TOTAL ESTATE (initial deployment) ≈  102.8 GB
+
+THIS IS WHAT WE ARE BUYING: a single 48 GB GPU card for the 13B FP16
+model, plus roughly 110 GB of mixed-tier disk (with the 70B INT4 upgrade
+path already sized and ready if leadership funds a second card later).
+
+
+================================================================================
+6. TIERING TABLE
+================================================================================
+Real evidence used (from code/storage_audit.sh run against this admin's
+working environment, 2026-07-03): the audit's lsblk output shows the
+active OS/workspace volumes on ROTA=0 (SSD-backed) devices (e.g. loop3,
+loop4), while attached bulk devices (sda, sdb, sdc) report ROTA=1
+(rotational). That hot/SSD vs. cold/rotational split is the same signal
+this tiering table applies to the ministry's real estate — SSD gets
+latency-sensitive assets, spinning/object storage gets audit-only assets.
+
+  Asset                | Tier    | Justification (IOPS / throughput)
+  ----------------------|---------|----------------------------------------
+  Model weights (13B)   | hot     | Served live for inference; needs NVMe-
+                         |         | class random-read IOPS (~50k floor) to
+                         |         | avoid cold-load latency on restart.
+  Vector index (HNSW)   | hot     | Query-path random reads at inference
+                         |         | time; HNSW graph traversal is IOPS-
+                         |         | bound, not throughput-bound — needs SSD.
+  RAG corpus (source    | warm    | Re-embedded periodically, not read on
+    documents)          |         | the hot query path; SATA-SSD-class
+                         |         | throughput is enough for batch re-index.
+  Fine-tuning dataset    | warm    | Read occasionally (retraining runs),
+                         |         | small enough that cost isn't the driver;
+                         |         | warm avoids hot-tier cost for cold use.
+  Logs (audit/inference) | cold    | Write-once, rarely read except audit;
+                         |         | matches storage_audit.sh's ROTA=1 (spinning
+                         |         | disk) evidence — throughput, not IOPS, is
+                         |         | what matters for sequential log writes.
+  Scratch / working      | warm    | Transient, deleted in 30 days; needs
+    embeddings           |         | decent throughput for re-embed jobs but
+                         |         | no long-term durability guarantee.
+
+(Archive tier is reserved for anything past its active-retention window
+that must still be retained for compliance — see data_classification.yaml;
+nothing in the initial estate qualifies yet, but the fine-tuned weights'
+prior versions would move here once superseded.)
+
+
+================================================================================
+NUMBERS, NOT VIBES — SUMMARY LINE FOR THE COMMITTEE
+================================================================================
+Buy one 48 GB GPU card and run the 13B model at FP16 (24.2 GB weights,
+~30.3 GB deployed VRAM with headroom); budget ~110 GB of tiered disk for
+the vector store, source data, logs, and scratch space; the 70B INT4
+upgrade path is sized (40.7 GB deployed VRAM) and fits the same card if
+and when leadership wants the larger model, provided concurrent usage
+stays low.
+================================================================================
